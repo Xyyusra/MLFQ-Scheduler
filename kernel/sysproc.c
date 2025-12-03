@@ -6,7 +6,88 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "vm.h"
+extern struct proc proc[NPROC]; 
+uint64
+sys_sleep(void)
+{
+  int n;
+  uint ticks0;
 
+  // FIX: Just call the function. Do not check for < 0.
+  argint(0, &n);
+
+  acquire(&tickslock);
+  ticks0 = ticks;
+  while(ticks - ticks0 < n){
+    if(killed(myproc())){
+      release(&tickslock);
+      return -1;
+    }
+    sleep(&ticks, &tickslock);
+  }
+  release(&tickslock);
+  return 0;
+}
+uint64
+sys_boostproc(void)
+{
+  int pid;
+  
+  // FIX: Just call the function. Do not check for < 0.
+  argint(0, &pid);
+
+  struct proc *p;
+  // Iterate through process table
+  for(p = proc; p < &proc[NPROC]; p++){
+    acquire(&p->lock);
+    if(p->pid == pid && p->state != UNUSED){
+      // THE BOOST LOGIC:
+      p->priority = 0;   // Reset to Top
+      p->ticks_used = 0; // Reset ticks
+      
+      // Optional: You can reset rtime if you want to verify it easier, 
+      // but strictly speaking, boost shouldn't erase total runtime.
+      // p->rtime = 0; 
+      
+      release(&p->lock);
+      return 0; // Success
+    }
+    release(&p->lock);
+  }
+  return -1; // PID not found
+}
+uint64
+sys_getprocinfo(void)
+{
+  int pid;
+  struct procinfo info;
+  uint64 uaddr;
+
+  argint(0, &pid);
+  argaddr(1, &uaddr);
+
+  struct proc *p;
+ 
+  for (p = proc; p < &proc[NPROC]; p++) {
+    acquire(&p->lock); // Lock for safety
+    if (p->pid == pid) {
+      info.pid = p->pid;
+      info.state = p->state;
+      info.priority = p->priority;
+      info.rtime = p->rtime;
+      info.wtime = p->wtime;
+      info.nrun = p->nrun;
+      
+      release(&p->lock); // Unlock before copying
+
+      if (copyout(myproc()->pagetable, uaddr, (char*)&info, sizeof(info)) < 0)
+        return -1;
+      return 0;
+    }
+    release(&p->lock);
+  }
+  return -1;
+}
 uint64
 sys_exit(void)
 {

@@ -124,7 +124,11 @@ allocproc(void)
 found:
   p->pid = allocpid();
   p->state = USED;
-
+  p->priority = 0;   // Start at highest priority
+  p->ticks_used = 0; // Reset ticks
+  p->rtime = 0;      // Reset total runtime
+  p->nrun = 0;       // Reset number of runs
+  p->wtime = 0;      // Reset wait time
   // Allocate a trapframe page.
   if((p->trapframe = (struct trapframe *)kalloc()) == 0){
     freeproc(p);
@@ -413,14 +417,8 @@ kwait(uint64 addr)
     sleep(p, &wait_lock);  //DOC: wait-sleep
   }
 }
-
-// Per-CPU process scheduler.
-// Each CPU calls scheduler() after setting itself up.
-// Scheduler never returns.  It loops, doing:
-//  - choose a process to run.
-//  - swtch to start running that process.
-//  - eventually that process transfers control
-//    via swtch back to the scheduler.
+//week 1 
+/*
 void
 scheduler(void)
 {
@@ -462,6 +460,228 @@ scheduler(void)
   }
 }
 
+// Per-CPU process scheduler.
+// Each CPU calls scheduler() after setting itself up.
+// Scheduler never returns.  It loops, doing:
+//  - choose a process to run.
+//  - swtch to start running that process.
+//  - eventually that process transfers control
+//    via swtch back to the scheduler.
+
+//week 2 simple mlfq
+// week 2 simple mlfq (Modified: 0 is Highest)
+void
+scheduler(void)
+{
+  struct proc *p;
+  struct cpu *c = mycpu();
+
+  c->proc = 0;
+  for(;;){
+    // Enable interrupts on this processor.
+    intr_on();
+
+    int found = 0;
+
+    // --- MLFQ: Priority Search (0 is Highest, 3 is Lowest) ---
+    for(int prio = 0; prio <= 3; prio++) {
+      
+      int found_at_this_level = 0; 
+
+      // Loop over process table to find processes at this specific priority
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE && p->priority == prio) {
+          
+          // Found a runnable process
+          p->state = RUNNING;
+          c->proc = p;
+          
+          // Switch context to the process
+          swtch(&c->context, &p->context);
+
+          // Process is done running for now.
+          c->proc = 0;
+          release(&p->lock);
+          
+          found = 1;
+          found_at_this_level = 1;
+          
+          // FIX: Do NOT goto start_search here. 
+          // Let the loop continue to find other processes at this 'prio' (Round Robin).
+        } else {
+          release(&p->lock);
+        }
+      }
+
+      // If we found ANY process at this priority level, we should 
+      // restart the search at Priority 0 (to respect strict priority).
+      // We do this AFTER finishing the round-robin pass for this level.
+      if(found_at_this_level) {
+        break; // Breaks the 'prio' loop, sending us back to the infinite for(;;) loop
+      }
+    }
+    // -------------------------------------------
+
+    if(found == 0) {
+      // nothing to run; stop running on this core until an interrupt.
+      intr_on();
+      asm volatile("wfi");
+    }
+  }
+}
+// kernel/proc.c
+
+extern uint ticks;
+extern struct spinlock tickslock;
+
+void
+scheduler(void)
+{
+  struct proc *p;
+  struct cpu *c = mycpu();
+  
+  // NOTE: 'static' variables in scheduler() are risky with multiple CPUs (CPUS > 1).
+  // It is shared by all cores. For this lab, it might be accepted, 
+  // but strictly speaking, this index should be inside 'struct cpu'.
+  static int start_index = 0; 
+
+  // Track the last time we boosted priorities
+  static uint last_boost = 0; 
+
+  c->proc = 0;
+  for(;;){
+    intr_on();
+
+    // --- STARVATION PREVENTION (Week 3) ---
+    uint curr_ticks;
+    acquire(&tickslock);
+    curr_ticks = ticks;
+    release(&tickslock);
+
+    // Check if 64 ticks have passed since last boost
+    if(curr_ticks - last_boost >= 64) {
+        for(p = proc; p < &proc[NPROC]; p++){
+            acquire(&p->lock);
+            // If process is used AND not already at highest priority (0)
+            if(p->state != UNUSED && p->priority > 0) {
+                
+                // BOOST: Move to Highest Priority (0)
+                p->priority = 0;
+                
+                // Reset its tick consumption so it gets a fresh start
+                p->ticks_used = 0; 
+                // p->cur_ticks = 0; // Use whichever variable name you defined in struct proc
+            }
+            release(&p->lock);
+        }
+        last_boost = curr_ticks;
+    }
+    // --------------------------------------
+
+    int found = 0;
+
+    // --- MLFQ SEARCH ---
+    // FIX: Loop from 0 (Highest) to 3 (Lowest)
+    for(int prio = 0; prio <= 3; prio++) {
+      
+      // Inner Loop: Iterate through all process slots
+      // using start_index to remember where we left off (Round Robin)
+      for(int i = 0; i < NPROC; i++) {
+        
+        // Calculate the actual index with wrap-around
+        int idx = (start_index + i) % NPROC;
+        p = &proc[idx];
+        
+        acquire(&p->lock);
+        // FIX: Check if priority matches 'prio' (0, then 1, etc.)
+        if(p->state == RUNNABLE && p->priority == prio) {
+          
+          p->state = RUNNING;
+          c->proc = p;
+          swtch(&c->context, &p->context);
+          c->proc = 0;
+          release(&p->lock);
+          found = 1;
+          
+          // Next time, start searching AFTER this process to ensure fairness
+          start_index = (idx + 1) % NPROC;
+          
+          // Restart search at Priority 0 immediately
+          // because a higher priority process might have woken up!
+          goto start_search;
+        }
+        release(&p->lock);
+      }
+    }
+
+    if(found == 0) {
+      intr_on();
+      asm volatile("wfi");
+    }
+
+    start_search:;
+  }
+}*/
+void
+scheduler(void)
+{
+  struct proc *p;
+  struct cpu *c = mycpu();
+  static uint last_boost = 0;
+  
+  c->proc = 0;
+  
+  for(;;){
+    intr_on();
+    
+    // --- Boost check (less frequent, more efficient) ---
+    uint curr_ticks;
+    acquire(&tickslock);
+    curr_ticks = ticks;
+    release(&tickslock);
+    
+    if(curr_ticks - last_boost >= 64) {
+      // Only boost RUNNABLE processes that are at low priority
+      for(p = proc; p < &proc[NPROC]; p++) {
+        acquire(&p->lock);
+        if(p->state == RUNNABLE && p->priority > 0) {
+          p->priority = 0;  // Boost to highest
+          p->ticks_used = 0;
+        }
+        release(&p->lock);
+      }
+      last_boost = curr_ticks;
+    }
+    // ----------------------------------------------
+    
+    int found = 0;
+    
+    // Rest of your MLFQ search logic...
+    for(int prio = 0; prio <= 3; prio++) {
+      for(int i = 0; i < NPROC; i++) {
+        p = &proc[i];
+        acquire(&p->lock);
+        if(p->state == RUNNABLE && p->priority == prio) {
+          // Run this process
+          p->state = RUNNING;
+          c->proc = p;
+          swtch(&c->context, &p->context);
+          c->proc = 0;
+          release(&p->lock);
+          found = 1;
+          break;
+        }
+        release(&p->lock);
+      }
+      if(found) break;
+    }
+    
+    if(!found) {
+      asm volatile("wfi");
+    }
+  }
+}
 // Switch to scheduler.  Must hold only p->lock
 // and have changed proc->state. Saves and restores
 // intena because intena is a property of this

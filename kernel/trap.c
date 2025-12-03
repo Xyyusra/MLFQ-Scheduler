@@ -80,10 +80,33 @@ usertrap(void)
   if(killed(p))
     kexit(-1);
 
-  // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
-    yield();
+ // give up the CPU if this is a timer interrupt.
+  if(which_dev == 2) {
+      if(p != 0) {
+        p->ticks_used++;
+        p->rtime++; 
 
+        // --- NEW LOGIC (0 = High, 3 = Low) ---
+        
+        // 1. Assign Limits: Top priority (0) gets least time
+        int limit = 8;
+        if(p->priority == 0) limit = 1;
+        else if(p->priority == 1) limit = 2;
+        else if(p->priority == 2) limit = 4;
+
+        // 2. Check Limit
+        if(p->ticks_used >= limit) {
+             // 3. Demote: If not at bottom (3), increment ++
+             if(p->priority < 3) {
+                 p->priority++; 
+             }
+             p->ticks_used = 0; // Reset ticks for new level
+             yield();
+        }
+        // --------------------------------------
+    }
+    yield();
+  }
   prepare_return();
 
   // the user page table to switch to, for trampoline.S
@@ -151,9 +174,20 @@ kerneltrap()
     panic("kerneltrap");
   }
 
-  // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2 && myproc() != 0)
+  // In kernel/trap.c inside kerneltrap()
+
+if(which_dev == 2 && myproc() != 0 && myproc()->state == RUNNING) {
+    // --- ADD THIS BLOCK ---
+    struct proc *p = myproc();
+    p->rtime++;
+    p->ticks_used++;
+    
+    // Note: We usually don't demote inside kerneltrap to avoid 
+    // destabilizing kernel operations, but counting time is fine.
+    // ----------------------
+    
     yield();
+}
 
   // the yield() may have caused some traps to occur,
   // so restore trap registers for use by kernelvec.S's sepc instruction.

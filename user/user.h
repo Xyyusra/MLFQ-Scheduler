@@ -47,3 +47,15 @@ void printf(const char*, ...) __attribute__ ((format (printf, 1, 2)));
 // umalloc.c
 void* malloc(uint);
 void free(void*);
+struct procinfo {
+  int pid;
+  int state;
+  int priority;
+  uint rtime;
+  uint wtime;
+  uint nrun;
+};
+
+int getprocinfo(int pid, struct procinfo *info);
+int boostproc(int pid);
+int sleep(int);

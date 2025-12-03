@@ -104,4 +104,18 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+  int priority;   // for week 2, but required now
+  int ticks_used; // number of ticks used in current priority level
+  uint rtime;     // running time
+  uint wtime;     // waiting time
+  uint nrun;      // number of times scheduled
+
+};
+struct procinfo {
+  int pid;
+  int state;
+  int priority;
+  uint rtime;
+  uint wtime;
+  uint nrun;   
 };
